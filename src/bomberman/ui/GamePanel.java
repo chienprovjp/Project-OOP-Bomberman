@@ -542,32 +542,52 @@ public class GamePanel extends JPanel {
         // Xáo trộn ngẫu nhiên để quái vật rải đều khắp các góc bản đồ
         java.util.Collections.shuffle(validSpots, new java.util.Random());
 
-        int spawned = 0;
-        int enemySize = 44;
+        // Giới hạn số lượng Ghost (mỗi màn chỉ 1-2 con để giữ cân bằng)
+        int maxGhosts = 0;
+        if (level >= 7) {
+            maxGhosts = 2;
+        } else if (level >= 4 || (level == 3 && difficulty == Difficulty.HARD)) {
+            maxGhosts = 1;
+        }
+
+        // Ưu tiên chọn các điểm xa spawn (>= 6 ô) dành riêng cho Ghost để người chơi an toàn đầu ván
+        List<java.awt.Point> ghostSpots = new ArrayList<>();
+        List<java.awt.Point> normalSpots = new ArrayList<>();
         for (java.awt.Point pt : validSpots) {
-            if (spawned >= count) break;
+            int distFromSpawn = Math.abs(pt.y - 1) + Math.abs(pt.x - 1);
+            if (ghostSpots.size() < maxGhosts && distFromSpawn >= 6) {
+                ghostSpots.add(pt);
+            } else {
+                normalSpots.add(pt);
+            }
+        }
+        // Fallback nếu map quá nhỏ không đủ ô cách >= 6 ô
+        while (ghostSpots.size() < maxGhosts && !normalSpots.isEmpty()) {
+            ghostSpots.add(normalSpots.remove(0));
+        }
+
+        int enemySize = 44;
+        for (java.awt.Point pt : ghostSpots) {
+            int spawnX = pt.x * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
+            int spawnY = pt.y * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
+            Enemy ghost = new Ghost(spawnX, spawnY);
+            ghost.setMoveStrategy(createStrategyFor(ghost));
+            enemies.add(ghost);
+        }
+
+        int remainingCount = Math.max(0, count - enemies.size());
+        int spawnedNormal = 0;
+        for (java.awt.Point pt : normalSpots) {
+            if (spawnedNormal >= remainingCount) break;
             int spawnX = pt.x * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
             int spawnY = pt.y * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
 
-            Enemy enemy;
-            if (level >= 4 || (level >= 3 && difficulty == Difficulty.HARD)) {
-                int mod = spawned % 3;
-                if (mod == 0) {
-                    enemy = new Ballom(spawnX, spawnY);
-                } else if (mod == 1) {
-                    enemy = new Oneal(spawnX, spawnY);
-                } else {
-                    enemy = new Ghost(spawnX, spawnY);
-                }
-            } else if (level >= 3 || (level == 2 && difficulty == Difficulty.HARD)) {
-                enemy = (spawned % 2 == 1) ? new Oneal(spawnX, spawnY) : new Ballom(spawnX, spawnY);
-            } else {
-                enemy = new Ballom(spawnX, spawnY);
-            }
-
+            boolean spawnOneal = (level >= 3 || (level == 2 && difficulty == Difficulty.HARD))
+                    && (spawnedNormal % 2 == 1);
+            Enemy enemy = spawnOneal ? new Oneal(spawnX, spawnY) : new Ballom(spawnX, spawnY);
             enemy.setMoveStrategy(createStrategyFor(enemy));
             enemies.add(enemy);
-            spawned++;
+            spawnedNormal++;
         }
     }
 
@@ -580,9 +600,8 @@ public class GamePanel extends JPanel {
             };
         } else if (enemy instanceof Ghost) {
             return switch (difficulty) {
-                case EASY   -> new RandomStrategy();
-                case NORMAL -> new BFSStrategy(5);
-                case HARD   -> new AStarStrategy(7, false);
+                case EASY, NORMAL -> new RandomStrategy();
+                case HARD         -> new BFSStrategy(4);
             };
         }
         return switch (difficulty) {

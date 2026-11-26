@@ -1,6 +1,6 @@
 package bomberman.model;
 
-import bomberman.ai.BFSStrategy;
+import bomberman.ai.RandomStrategy;
 import bomberman.util.ResourceLoader;
 
 import java.awt.AlphaComposite;
@@ -14,19 +14,23 @@ import java.util.List;
 /**
  * Quái Ghost: Có khả năng bay xuyên qua Tường gạch (BRICK), chỉ bị cản bởi
  * Tường đá (WALL), Rào cản (BARRIER) và Bom.
- * Hỗ trợ Strategy Pattern (BFS / A* xuyên gạch). Điểm thưởng: 300.
+ * - Tốc độ cân bằng: đi trên cỏ tốc độ 2, khi chui xuyên gạch bị làm chậm còn 1 (Phase Slowdown).
+ * - Hỗ trợ Strategy Pattern (Random ở Dễ/Thường, BFS tầm ngắn ở Khó). Điểm thưởng: 300.
  */
 public class Ghost extends Enemy {
+    private static final int GRASS_SPEED = 2;
+    private static final int BRICK_PHASE_SPEED = 1;
 
     private int animationTick = 0;
+    private boolean phasingInBrick = false;
 
     private static BufferedImage sprite = ResourceLoader.loadImage("ghost.png");
 
     public Ghost(int startX, int startY) {
-        super(startX, startY, 44, 44, 2);
+        super(startX, startY, 44, 44, GRASS_SPEED);
         this.scoreReward = 300;
         this.canPassBrick = true;
-        this.moveStrategy = new BFSStrategy(5);
+        this.moveStrategy = new RandomStrategy();
     }
 
     @Override
@@ -38,7 +42,20 @@ public class Ghost extends Enemy {
 
     @Override
     public void move(GameMap map, List<Bomb> bombs) {
-        moveAlongGrid(map, bombs, null);
+        move(map, bombs, null);
+    }
+
+    @Override
+    public void move(GameMap map, List<Bomb> bombs, Player player) {
+        if (!alive) return;
+
+        // Giảm tốc khi xuyên qua lòng gạch để người chơi kịp quan sát và đặt bom đón đầu
+        int centerCol = (x + width / 2) / GameMap.TILE_SIZE;
+        int centerRow = (y + height / 2) / GameMap.TILE_SIZE;
+        this.phasingInBrick = (map.getTile(centerRow, centerCol) == GameMap.BRICK);
+        this.speed = this.phasingInBrick ? BRICK_PHASE_SPEED : GRASS_SPEED;
+
+        moveAlongGrid(map, bombs, player);
     }
 
     @Override
@@ -61,12 +78,13 @@ public class Ghost extends Enemy {
         g2d.setColor(new Color(0, 0, 0, 40));
         g2d.fillOval(x + 4, y + height - 2, width - 8, 5);
 
-        // Hào quang tím bao quanh
-        g2d.setColor(new Color(168, 85, 247, 45));
+        // Hào quang tím bao quanh (sáng hơn khi đang chui trong gạch để cảnh báo người chơi)
+        g2d.setColor(new Color(168, 85, 247, phasingInBrick ? 90 : 45));
         g2d.fillOval(drawX - 4, drawY - 4, width + 8, height + 8);
 
-        // Thân hình bán trong suốt (Alpha = 0.85)
-        g2d.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.85f));
+        // Thân hình bán trong suốt (mờ hơn khi đang xuyên vật chất gạch)
+        float alpha = phasingInBrick ? 0.62f : 0.85f;
+        g2d.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
 
         if (sprite != null) {
             if (direction == Player.Direction.LEFT) {
