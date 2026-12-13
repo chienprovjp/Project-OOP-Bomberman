@@ -1,21 +1,17 @@
 package bomberman.ui;
 
-import bomberman.ai.AStarStrategy;
-import bomberman.ai.BFSStrategy;
-import bomberman.ai.MoveStrategy;
-import bomberman.ai.RandomStrategy;
 import bomberman.component.Difficulty;
 import bomberman.component.GameState;
-import bomberman.model.Ballom;
+import bomberman.event.GameEventManager;
+import bomberman.event.GameEventType;
 import bomberman.model.Bomb;
 import bomberman.model.Enemy;
+import bomberman.model.EnemyFactory;
 import bomberman.model.Explosion;
 import bomberman.model.GameMap;
-import bomberman.model.Ghost;
 import bomberman.model.Item;
 import bomberman.model.MapData;
 import bomberman.model.MapEffect;
-import bomberman.model.Oneal;
 import bomberman.model.Player;
 import bomberman.model.Portal;
 import bomberman.sound.SoundManager;
@@ -44,6 +40,7 @@ import java.util.List;
 public class GamePanel extends JPanel {
     private GameMap map;
     private final MapEffect mapEffect = new MapEffect();
+    private final GameEventManager eventManager = new GameEventManager();
     private Player player;
     private Menu menu;
     private GameState state = GameState.MENU;
@@ -75,6 +72,9 @@ public class GamePanel extends JPanel {
         this.player = new Player(0, 0);
         this.player.reset(getPlayerSpawnX(), getPlayerSpawnY());
         this.menu = new Menu();
+
+        // Đăng ký SoundManager (Singleton) làm Observer lắng nghe sự kiện game
+        this.eventManager.subscribe(SoundManager.getInstance());
 
         // Đọc tiến trình và kỷ lục cũ từ ổ cứng lên
         GameSaveData savedData = SaveManager.loadProgress();
@@ -138,7 +138,7 @@ public class GamePanel extends JPanel {
 
             if (b.isExploded()) {
                 explosions.add(new Explosion(b.getTileCol(), b.getTileRow(), b.getRadius(), map, items));
-                SoundManager.playExplosion();
+                eventManager.notify(GameEventType.BOMB_EXPLODED);
                 bombIt.remove();
             }
         }
@@ -218,7 +218,7 @@ public class GamePanel extends JPanel {
             item.update();
             if (item.intersects(player)) {
                 item.applyEffect(player, this);
-                SoundManager.playPickup();
+                eventManager.notify(GameEventType.ITEM_PICKED);
                 setNotification("NHẬN ĐƯỢC: " + item.getItemName());
                 itemIt.remove();
             }
@@ -246,7 +246,7 @@ public class GamePanel extends JPanel {
                     pRow = 1;
                 }
                 portal = new Portal(pCol * GameMap.TILE_SIZE, pRow * GameMap.TILE_SIZE);
-                SoundManager.playPortalOpen();
+                eventManager.notify(GameEventType.PORTAL_OPENED);
                 setNotification("ĐÃ DIỆT HẾT QUÁI! HÃY BƯỚC VÀO CỔNG ĐỂ QUA MÀN!");
             } else {
                 portal.update();
@@ -277,7 +277,7 @@ public class GamePanel extends JPanel {
 
         bombs.add(new Bomb(pCol, pRow, bombRadius));
         player.triggerPlaceBombAnimation();
-        SoundManager.playBombPlace();
+        eventManager.notify(GameEventType.BOMB_PLACED);
     }
 
     /**
@@ -296,7 +296,7 @@ public class GamePanel extends JPanel {
         if (lives <= 0) {
             triggerGameOver();
         } else {
-            SoundManager.playPlayerHurt();
+            eventManager.notify(GameEventType.PLAYER_DAMAGED);
             invulnerableTimer = 90; // ~1.5 giây bất tử nhấp nháy
             if (difficulty.isResetItemsOnDeath()) {
                 this.maxBombs = 1;
@@ -316,7 +316,7 @@ public class GamePanel extends JPanel {
     public void triggerGameOver() {
         player.stopMoving();
         this.lives = 0;
-        SoundManager.playGameOver();
+        eventManager.notify(GameEventType.GAME_OVER);
         // Hết mạng -> lưu điểm kỷ lục, kết thúc ván chơi dở dang (ongoing = false)
         SaveManager.saveProgress(1, 0, this.difficulty.getInitialLives(), highScore, false);
         this.state = GameState.GAME_OVER;
@@ -330,7 +330,7 @@ public class GamePanel extends JPanel {
         player.stopMoving();
         bombs.clear();
         explosions.clear();
-        SoundManager.playVictory();
+        eventManager.notify(GameEventType.VICTORY);
         if (score > highScore) {
             highScore = score;
         }
@@ -519,96 +519,11 @@ public class GamePanel extends JPanel {
     }
 
     /**
-     * Sinh ngẫu nhiên kẻ địch (Ballom, Oneal, Ghost) tại các vị trí cỏ an toàn,
-     * cách người chơi ít nhất 4 ô và gán Strategy tìm đường (Random / BFS / A*) theo Độ khó.
+     * Ủy quyền việc sinh quái và gắn AI Strategy cho EnemyFactory (Factory Method Pattern).
      */
     private void spawnEnemies(int count) {
         enemies.clear();
-        int mapRows = map.getRows();
-        int mapCols = map.getCols();
-
-        List<java.awt.Point> validSpots = new ArrayList<>();
-        for (int r = 1; r < mapRows - 1; r++) {
-            for (int c = 1; c < mapCols - 1; c++) {
-                if (map.getTile(r, c) == GameMap.GRASS) {
-                    int distFromSpawn = Math.abs(r - 1) + Math.abs(c - 1);
-                    if (distFromSpawn >= 4) {
-                        validSpots.add(new java.awt.Point(c, r));
-                    }
-                }
-            }
-        }
-
-        // Xáo trộn ngẫu nhiên để quái vật rải đều khắp các góc bản đồ
-        java.util.Collections.shuffle(validSpots, new java.util.Random());
-
-        // Giới hạn số lượng Ghost (mỗi màn chỉ 1-2 con để giữ cân bằng)
-        int maxGhosts = 0;
-        if (level >= 7) {
-            maxGhosts = 2;
-        } else if (level >= 4 || (level == 3 && difficulty == Difficulty.HARD)) {
-            maxGhosts = 1;
-        }
-
-        // Ưu tiên chọn các điểm xa spawn (>= 6 ô) dành riêng cho Ghost để người chơi an toàn đầu ván
-        List<java.awt.Point> ghostSpots = new ArrayList<>();
-        List<java.awt.Point> normalSpots = new ArrayList<>();
-        for (java.awt.Point pt : validSpots) {
-            int distFromSpawn = Math.abs(pt.y - 1) + Math.abs(pt.x - 1);
-            if (ghostSpots.size() < maxGhosts && distFromSpawn >= 6) {
-                ghostSpots.add(pt);
-            } else {
-                normalSpots.add(pt);
-            }
-        }
-        // Fallback nếu map quá nhỏ không đủ ô cách >= 6 ô
-        while (ghostSpots.size() < maxGhosts && !normalSpots.isEmpty()) {
-            ghostSpots.add(normalSpots.remove(0));
-        }
-
-        int enemySize = 44;
-        for (java.awt.Point pt : ghostSpots) {
-            int spawnX = pt.x * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
-            int spawnY = pt.y * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
-            Enemy ghost = new Ghost(spawnX, spawnY);
-            ghost.setMoveStrategy(createStrategyFor(ghost));
-            enemies.add(ghost);
-        }
-
-        int remainingCount = Math.max(0, count - enemies.size());
-        int spawnedNormal = 0;
-        for (java.awt.Point pt : normalSpots) {
-            if (spawnedNormal >= remainingCount) break;
-            int spawnX = pt.x * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
-            int spawnY = pt.y * GameMap.TILE_SIZE + (GameMap.TILE_SIZE - enemySize) / 2;
-
-            boolean spawnOneal = (level >= 3 || (level == 2 && difficulty == Difficulty.HARD))
-                    && (spawnedNormal % 2 == 1);
-            Enemy enemy = spawnOneal ? new Oneal(spawnX, spawnY) : new Ballom(spawnX, spawnY);
-            enemy.setMoveStrategy(createStrategyFor(enemy));
-            enemies.add(enemy);
-            spawnedNormal++;
-        }
-    }
-
-    private MoveStrategy createStrategyFor(Enemy enemy) {
-        if (enemy instanceof Oneal) {
-            return switch (difficulty) {
-                case EASY   -> new BFSStrategy(6);
-                case NORMAL -> new AStarStrategy(9, true);
-                case HARD   -> new AStarStrategy(Integer.MAX_VALUE, true);
-            };
-        } else if (enemy instanceof Ghost) {
-            return switch (difficulty) {
-                case EASY, NORMAL -> new RandomStrategy();
-                case HARD         -> new BFSStrategy(4);
-            };
-        }
-        return switch (difficulty) {
-            case EASY   -> new RandomStrategy();
-            case NORMAL -> new BFSStrategy(6);
-            case HARD   -> new AStarStrategy(8, true);
-        };
+        enemies.addAll(EnemyFactory.createEnemiesForLevel(map, level, count, difficulty));
     }
 
     private int getPlayerSpawnX() {
@@ -642,7 +557,7 @@ public class GamePanel extends JPanel {
                         } else if (e.getKeyCode() == KeyEvent.VK_R) {
                             restartCurrentLevel();
                         } else if (e.getKeyCode() == KeyEvent.VK_V) {
-                            boolean nowMuted = SoundManager.toggleMute();
+                            boolean nowMuted = SoundManager.getInstance().toggleMute();
                             setNotification(nowMuted ? "ÂM THANH: ĐÃ TẮT [V]" : "ÂM THANH: ĐÃ BẬT [V]");
                         } else if (e.getKeyCode() == KeyEvent.VK_SPACE) {
                             placeBomb();
@@ -657,7 +572,7 @@ public class GamePanel extends JPanel {
                         } else if (code == KeyEvent.VK_R) {
                             restartCurrentLevel();
                         } else if (code == KeyEvent.VK_V) {
-                            SoundManager.toggleMute();
+                            SoundManager.getInstance().toggleMute();
                         } else if (code == KeyEvent.VK_M) {
                             returnToMenu();
                         }
@@ -830,7 +745,7 @@ public class GamePanel extends JPanel {
         String beforeLives = "  |  ĐIỂM: " + score + "  |  ";
         String lifeText = (lifeIcon != null) ? "" + lives : "MẠNG: " + lives;
         int lifeIconWidth = (lifeIcon != null) ? 22 : 0;
-        String soundLabel = SoundManager.isMuted() ? "TẮT" : "BẬT";
+        String soundLabel = SoundManager.getInstance().isMuted() ? "TẮT" : "BẬT";
         String afterLives = "  |  BOM: " + maxBombs + "  |  LỬA: " + bombRadius
                 + "  |  TỐC: " + player.getSpeed()
                 + "  |  SPACE: ĐẶT BOM  |  [V] LOA: " + soundLabel;
@@ -955,10 +870,14 @@ public class GamePanel extends JPanel {
 
     public void setState(GameState state) {
         if (this.state != state) {
-            SoundManager.playMenuClick();
+            eventManager.notify(GameEventType.MENU_CLICKED);
         }
         this.state = state;
         setCursor(Cursor.getDefaultCursor());
+    }
+
+    public GameEventManager getEventManager() {
+        return eventManager;
     }
 
     public GameState getState() {

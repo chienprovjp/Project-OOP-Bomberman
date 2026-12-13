@@ -1,5 +1,8 @@
 package bomberman.sound;
 
+import bomberman.event.GameEventListener;
+import bomberman.event.GameEventType;
+
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
@@ -13,74 +16,100 @@ import java.util.concurrent.Executors;
 
 /**
  * Hệ thống quản lý Âm thanh thuần Java (javax.sound.sampled).
- * Hỗ trợ:
- * 1. Tự động tìm và phát file .wav trong assets/sounds/ nếu có.
- * 2. Bộ tổng hợp âm thanh Retro 8-bit PCM tích hợp sẵn làm dự phòng
- *    (đảm bảo game luôn có đầy đủ hiệu ứng âm thanh dù chưa có file .wav).
- * 3. Chạy bất đồng bộ trên luồng daemon riêng để không gây giật lag Game Loop 60 FPS.
+ * Áp dụng kết hợp 2 Design Pattern kinh điển:
+ * 1. Singleton Pattern (Double-Checked Locking): Đảm bảo toàn ứng dụng chỉ có duy nhất
+ *    một bộ điều phối âm thanh & trạng thái Mute thông qua SoundManager.getInstance().
+ * 2. Observer Pattern (implements GameEventListener): Tự động lắng nghe các sự kiện từ
+ *    GameEventManager (đặt bom, nổ, nhặt đồ, trúng đòn, thắng/thua) để phát âm thanh tương ứng.
  */
-public final class SoundManager {
+public final class SoundManager implements GameEventListener {
     private static final float SAMPLE_RATE = 22050.0f;
-    private static volatile boolean muted = false;
 
-    private static final ExecutorService AUDIO_EXECUTOR = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "Bomberman-Audio");
-        t.setDaemon(true);
-        return t;
-    });
+    // Thực thể duy nhất của Singleton (volatile đảm bảo an toàn đa luồng)
+    private static volatile SoundManager instance;
+
+    private volatile boolean muted = false;
+    private final ExecutorService audioExecutor;
 
     private SoundManager() {
+        this.audioExecutor = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "Bomberman-Audio");
+            t.setDaemon(true);
+            return t;
+        });
     }
 
-    public static boolean isMuted() {
+    /**
+     * Điểm truy cập toàn cục duy nhất của Singleton Pattern (Thread-safe Double-Checked Locking).
+     */
+    public static SoundManager getInstance() {
+        if (instance == null) {
+            synchronized (SoundManager.class) {
+                if (instance == null) {
+                    instance = new SoundManager();
+                }
+            }
+        }
+        return instance;
+    }
+
+    @Override
+    public void onGameEvent(GameEventType event) {
+        if (event == null) return;
+        switch (event) {
+            case BOMB_PLACED    -> playBombPlace();
+            case BOMB_EXPLODED  -> playExplosion();
+            case ITEM_PICKED    -> playPickup();
+            case PLAYER_DAMAGED -> playPlayerHurt();
+            case PORTAL_OPENED  -> playPortalOpen();
+            case VICTORY        -> playVictory();
+            case GAME_OVER      -> playGameOver();
+            case MENU_CLICKED   -> playMenuClick();
+        }
+    }
+
+    public boolean isMuted() {
         return muted;
     }
 
-    public static boolean toggleMute() {
+    public boolean toggleMute() {
         muted = !muted;
         return muted;
     }
 
-    public static void setMuted(boolean isMuted) {
-        muted = isMuted;
+    public void setMuted(boolean isMuted) {
+        this.muted = isMuted;
     }
 
-    public static void playBombPlace() {
+    public void playBombPlace() {
         playEffect("place_bomb.wav", () -> {
-            // Âm thanh đặt bom: 2 nốt trầm ngắn (220Hz -> 160Hz)
             playTone(240, 45, 0.25, Waveform.SQUARE);
             playTone(165, 55, 0.22, Waveform.SQUARE);
         });
     }
 
-    public static void playExplosion() {
-        playEffect("explosion.wav", () -> {
-            // Tiếng nổ bom: Nhiễu trắng (White noise) giảm dần âm lượng + âm bass trầm
-            playExplosionNoise(320, 0.38);
-        });
+    public void playExplosion() {
+        playEffect("explosion.wav", () -> playExplosionNoise(320, 0.38));
     }
 
-    public static void playPickup() {
+    public void playPickup() {
         playEffect("pickup.wav", () -> {
-            // Nhặt vật phẩm: Hợp âm rải 3 nốt vui tai đi lên
             playTone(523, 55, 0.22, Waveform.SQUARE);
             playTone(659, 55, 0.22, Waveform.SQUARE);
             playTone(784, 90, 0.25, Waveform.SQUARE);
         });
     }
 
-    public static void playPlayerHurt() {
+    public void playPlayerHurt() {
         playEffect("hurt.wav", () -> {
-            // Trúng đòn / mất mạng: Âm tụt xuống nhanh
             playTone(380, 75, 0.28, Waveform.SAWTOOTH);
             playTone(250, 90, 0.28, Waveform.SAWTOOTH);
             playTone(160, 120, 0.25, Waveform.SAWTOOTH);
         });
     }
 
-    public static void playPortalOpen() {
+    public void playPortalOpen() {
         playEffect("portal.wav", () -> {
-            // Mở cổng qua màn: Chime lấp lánh 4 nốt
             playTone(587, 65, 0.20, Waveform.SINE);
             playTone(740, 65, 0.20, Waveform.SINE);
             playTone(880, 65, 0.22, Waveform.SINE);
@@ -88,9 +117,8 @@ public final class SoundManager {
         });
     }
 
-    public static void playVictory() {
+    public void playVictory() {
         playEffect("victory.wav", () -> {
-            // Nhạc ngắn chiến thắng
             playTone(523, 85, 0.24, Waveform.SQUARE);
             playTone(659, 85, 0.24, Waveform.SQUARE);
             playTone(784, 85, 0.24, Waveform.SQUARE);
@@ -98,9 +126,8 @@ public final class SoundManager {
         });
     }
 
-    public static void playGameOver() {
+    public void playGameOver() {
         playEffect("gameover.wav", () -> {
-            // Nhạc Game Over đi xuống trầm buồn
             playTone(392, 130, 0.25, Waveform.SAWTOOTH);
             playTone(349, 130, 0.25, Waveform.SAWTOOTH);
             playTone(311, 130, 0.25, Waveform.SAWTOOTH);
@@ -108,13 +135,13 @@ public final class SoundManager {
         });
     }
 
-    public static void playMenuClick() {
+    public void playMenuClick() {
         playEffect("click.wav", () -> playTone(660, 35, 0.16, Waveform.SINE));
     }
 
-    private static void playEffect(String wavFileName, Runnable synthFallback) {
+    private void playEffect(String wavFileName, Runnable synthFallback) {
         if (muted) return;
-        AUDIO_EXECUTOR.submit(() -> {
+        audioExecutor.submit(() -> {
             if (muted) return;
             if (!tryPlayWav(wavFileName) && synthFallback != null) {
                 synthFallback.run();
@@ -122,7 +149,7 @@ public final class SoundManager {
         });
     }
 
-    private static boolean tryPlayWav(String fileName) {
+    private boolean tryPlayWav(String fileName) {
         String[] paths = {
             "assets/sounds/" + fileName,
             "Project-OOP-Bomberman/assets/sounds/" + fileName
@@ -158,7 +185,7 @@ public final class SoundManager {
         SINE, SQUARE, SAWTOOTH
     }
 
-    private static void playTone(int freqHz, int durationMs, double volume, Waveform type) {
+    private void playTone(int freqHz, int durationMs, double volume, Waveform type) {
         if (muted) return;
         AudioFormat format = new AudioFormat(SAMPLE_RATE, 8, 1, true, false);
         DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
@@ -175,7 +202,6 @@ public final class SoundManager {
                 case SQUARE   -> (phase < 0.5) ? 1.0 : -1.0;
                 case SAWTOOTH -> 2.0 * phase - 1.0;
             };
-            // Envelope giảm nhẹ ở cuối nốt để không bị tiếng lách tách ("click")
             double env = (i > numSamples * 0.75)
                     ? (numSamples - i) / (numSamples * 0.25)
                     : 1.0;
@@ -191,7 +217,7 @@ public final class SoundManager {
         }
     }
 
-    private static void playExplosionNoise(int durationMs, double volume) {
+    private void playExplosionNoise(int durationMs, double volume) {
         if (muted) return;
         AudioFormat format = new AudioFormat(SAMPLE_RATE, 8, 1, true, false);
         DataLine.Info info = new DataLine.Info(SourceDataLine.class, format);
@@ -204,7 +230,6 @@ public final class SoundManager {
         for (int i = 0; i < numSamples; i++) {
             double decay = Math.pow(1.0 - (double) i / numSamples, 1.8);
             double noise = (Math.random() * 2.0 - 1.0);
-            // Bộ lọc thông thấp (low-pass) tạo tiếng nổ ầm trầm thay vì xì xì
             lastSample = lastSample * 0.72 + noise * 0.28;
             double bass = Math.sin(2.0 * Math.PI * i * 70.0 / SAMPLE_RATE) * 0.45;
             double mixed = (lastSample * 1.4 + bass) * decay * volume;
