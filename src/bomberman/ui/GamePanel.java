@@ -179,6 +179,13 @@ public class GamePanel extends JPanel {
                 }
             }
 
+            // Bom nổ lan truyền (Chain Explosion): tia lửa chạm quả bom khác -> kích nổ ngay lập tức
+            for (Bomb otherBomb : bombs) {
+                if (!otherBomb.isExploded() && exp.hitsEntity(otherBomb)) {
+                    otherBomb.triggerImmediateExplosion();
+                }
+            }
+
             // Kiểm tra tia lửa thiêu rụi Item trên đất (Luật chuẩn Bomberman - chỉ cháy khi đã hết thời gian bảo vệ)
             Iterator<Item> itemBurnIt = items.iterator();
             while (itemBurnIt.hasNext()) {

@@ -15,7 +15,7 @@ import java.util.Random;
  * Lớp quả bom: đếm ngược phát nổ, cản đường và nạp ảnh bomb.png.
  */
 public class Bomb extends Entity {
-    public static final int FUSE_TIME = 150; // ~2.5 giây đếm ngược
+    public static final int FUSE_TIME = 120; // ~2.0 giây đếm ngược (ở 60 FPS)
     private int countdown = FUSE_TIME;
     private int radius = 1; // Bán kính nổ (số ô)
     private boolean exploded = false;
@@ -206,6 +206,14 @@ public class Bomb extends Entity {
             ));
             g.fillRect((int) s.x, (int) s.y, 2, 2);
         }
+    }
+
+    /**
+     * Kích nổ quả bom ngay lập tức (phục vụ cơ chế bom nổ lan truyền / Chain Explosion).
+     */
+    public void triggerImmediateExplosion() {
+        this.countdown = 0;
+        this.exploded = true;
     }
 
     public boolean isExploded() { return exploded; }
